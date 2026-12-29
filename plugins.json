@@ -5,7 +5,7 @@
     {
       "name": "dl12345 mwan3 (nftables 版)",
       "enabled": true,
-      "platforms": ["7581"],
+      "platforms": ["*"],
       "type": "clone_replace",
       "repo": "https://github.com/dl12345/mwan3.git",
       "branch": "openwrt-25.12",
@@ -14,7 +14,7 @@
     {
       "name": "dl12345 luci-app-mwan3",
       "enabled": true,
-      "platforms": ["7581"],
+      "platforms": ["*"],
       "type": "clone_replace",
       "repo": "https://github.com/dl12345/luci-app-mwan3.git",
       "branch": "openwrt-25.12",
@@ -23,7 +23,7 @@
     {
       "name": "Enceka luci-app-airoha-npu",
       "enabled": true,
-      "platforms": ["7581"],
+      "platforms": ["*"],
       "type": "clone_replace",
       "repo": "https://github.com/Enceka/luci-app-airoha-npu.git",
       "dest": "package/luci-app-airoha-npu",

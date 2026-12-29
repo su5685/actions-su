@@ -63,7 +63,7 @@ python3 "$GITHUB_WORKSPACE/scripts/apply_plugins.py" <平台> "$PWD"
   "dest": "feeds/routing/mwan3"
 }
 ```
-当前清单已包含 7581 专用的 dl12345 `mwan3` / `luci-app-mwan3` 与 Enceka `luci-app-airoha-npu`。
+当前清单的 3 项（dl12345 `mwan3`、`luci-app-mwan3`、Enceka `luci-app-airoha-npu`）均为 `["*"]` 全平台生效：源码会进入三个平台的构建树，但是否真正编入固件仍由各平台 `configs/<平台>/*.config` 中的 `CONFIG_PACKAGE_*` 决定。
 
 ## 平台兼容修复（各 workflow 保留）
 
