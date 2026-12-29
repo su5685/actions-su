@@ -81,12 +81,8 @@ jobs:
       - name: Add custom feeds / plugins (optional)
         working-directory: zwrt
         run: |
-          # 【方式 A】追加第三方插件源到 feeds.conf.default（按需取消注释并替换为目标仓库）：
-          # echo "src-git extra https://github.com/<owner>/<repo>.git" >> feeds.conf.default
-
-          # 【方式 B】直接克隆单个第三方插件仓库到 package/custom/：
-          # mkdir -p package/custom
-          # git clone --depth=1 https://github.com/<owner>/<plugin-repo>.git package/custom/<plugin-repo>
+          # 第三方插件与 feed 源已统一到仓库根目录的 plugins.json，
+          # 由后续 Update & install feeds 步骤读取执行；此处无需再单独添加。
           true
 
       - name: Remove excluded packages from device profiles
@@ -114,6 +110,8 @@ jobs:
         working-directory: zwrt
         run: |
           ./scripts/feeds update -a
+          # 统一第三方插件清单：只需修改根目录 plugins.json，无需改动本 workflow
+          python3 "$GITHUB_WORKSPACE/scripts/apply_plugins.py" zwrt "$PWD"
           ./scripts/feeds install -a
 
       - name: Apply .config

@@ -13,6 +13,8 @@
 │   ├── 7581/fiberhome-hg5585f-cu.config
 │   ├── 9617/youhua-pt1570-r10-4ge.config
 │   └── zwrt/sk740n.config
+├── plugins.json         # 第三方插件 / feed 统一清单（改动只在此处）
+├── scripts/apply_plugins.py
 └── .gitattributes       # 强制 LF
 ```
 
@@ -37,10 +39,36 @@
 
 缓存按平台目录做 `hashFiles` 隔离（改一个机型的配置不会使另外两个平台缓存失效）。**注意：GitHub Actions 缓存以仓库为单位，本仓库首次编译需重新建立 ccache / dl 缓存，因此首次耗时会比旧仓库长。**
 
-## 第三方源码处理
+## 第三方插件统一管理（`plugins.json`）
 
-- 7581：feeds 中替换 dl12345 版 `mwan3` / `luci-app-mwan3`，并克隆 Enceka `luci-app-airoha-npu` 到 `package/`，同时修复 `pon_userspace` 的 Rust 构建宏路径
-- 9617：递归拉取 `feeds/rtl9617c` 子模块并以宿主 rustup cargo 构建；下载前清理 `dl/go-mod-cache` 避免残缺 Go 模块
+三个 workflow 在 `./scripts/feeds update -a` 之后都执行同一行：
+```sh
+python3 "$GITHUB_WORKSPACE/scripts/apply_plugins.py" <平台> "$PWD"
+```
+新增、替换或停用第三方插件只需编辑 `plugins.json`，无需改动任何 workflow 文件。
+
+字段说明：
+- `enabled`：`false` 可临时停用
+- `platforms`：`["7581"]` / `["9617"]` / `["zwrt"]` 限定平台；省略或 `["*"]` 表示三个平台全部生效
+- `type: "clone_replace"`：浅克隆 `repo`（可选 `branch`），替换源码树中的 `dest`（相对路径）；`strip_git: true` 时不复制 `.git`（用于 `package/` 下的插件）
+- `type: "feed_source"`：向 `feeds.conf.default` 追加一行 `line`（如 `src-git extra https://...`）并单独 update 该 feed
+
+示例：给三个平台都替换成 dl12345 版 mwan3，只需加入：
+```json
+{
+  "name": "dl12345 mwan3",
+  "type": "clone_replace",
+  "repo": "https://github.com/dl12345/mwan3.git",
+  "branch": "openwrt-25.12",
+  "dest": "feeds/routing/mwan3"
+}
+```
+当前清单已包含 7581 专用的 dl12345 `mwan3` / `luci-app-mwan3` 与 Enceka `luci-app-airoha-npu`。
+
+## 平台兼容修复（各 workflow 保留）
+
+- 7581：修复 `pon_userspace` 的 Rust 构建宏路径，Rust 构建指向宿主 rustup cargo
+- 9617：递归拉取 `feeds/rtl9617c` 子模块；下载前清理 `dl/go-mod-cache` 避免残缺 Go 模块
 - ZWRT：移除设备包中强制选中的 `luci-app-zte-sqm` 与 `luci-theme-design`
 
 旧仓库 `my-7581-build`、`my-9617-build`、`my-zwrt-build` 保留不动，原有 Release 与历史仍可访问。独立插件 `mwan5` 位于 `su5685/mwan`。

@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "comment": "第三方插件与 feeds 统一清单。三个 workflow 均在 ./scripts/feeds update -a 之后读取本文件；修改此处即可，无需改动 workflow。platforms 省略或含 \"*\" 表示三个平台全部生效。",
+  "items": [
+    {
+      "name": "dl12345 mwan3 (nftables 版)",
+      "enabled": true,
+      "platforms": ["7581"],
+      "type": "clone_replace",
+      "repo": "https://github.com/dl12345/mwan3.git",
+      "branch": "openwrt-25.12",
+      "dest": "feeds/routing/mwan3"
+    },
+    {
+      "name": "dl12345 luci-app-mwan3",
+      "enabled": true,
+      "platforms": ["7581"],
+      "type": "clone_replace",
+      "repo": "https://github.com/dl12345/luci-app-mwan3.git",
+      "branch": "openwrt-25.12",
+      "dest": "feeds/luci/applications/luci-app-mwan3"
+    },
+    {
+      "name": "Enceka luci-app-airoha-npu",
+      "enabled": true,
+      "platforms": ["7581"],
+      "type": "clone_replace",
+      "repo": "https://github.com/Enceka/luci-app-airoha-npu.git",
+      "dest": "package/luci-app-airoha-npu",
+      "strip_git": true
+    }
+  ]
+}

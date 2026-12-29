@@ -91,6 +91,8 @@ jobs:
         working-directory: openwrt
         run: |
           ./scripts/feeds update -a
+          # 统一第三方插件清单：只需修改根目录 plugins.json，无需改动本 workflow
+          python3 "$GITHUB_WORKSPACE/scripts/apply_plugins.py" 9617 "$PWD"
           # rtl9617c-packages 以 git submodule 聚合多个子仓库，需递归拉齐
           if [ -f feeds/rtl9617c/.gitmodules ]; then
             (cd feeds/rtl9617c && git submodule update --init --recursive)

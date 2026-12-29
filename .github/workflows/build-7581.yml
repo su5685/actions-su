@@ -91,28 +91,8 @@ jobs:
         working-directory: ponwrt
         run: |
           ./scripts/feeds update -a
-          # 用 dl12345 的 nftables 版 mwan3 + LuCI 面板替换官方 feeds 同名包；
-          # 须在 feeds install 之前替换，确保索引与软链接都指向该版本。
-          MWAN3_TMP="$(mktemp -d)"
-          git clone --depth=1 -b openwrt-25.12 https://github.com/dl12345/mwan3.git "$MWAN3_TMP/mwan3"
-          git clone --depth=1 -b openwrt-25.12 https://github.com/dl12345/luci-app-mwan3.git "$MWAN3_TMP/luci-app-mwan3"
-          test -f "$MWAN3_TMP/mwan3/Makefile" -a -f "$MWAN3_TMP/luci-app-mwan3/Makefile" \
-            || { echo "::error::dl12345 mwan3 源码克隆失败"; exit 1; }
-          rm -rf feeds/routing/mwan3 feeds/luci/applications/luci-app-mwan3
-          cp -a "$MWAN3_TMP/mwan3" feeds/routing/mwan3
-          cp -a "$MWAN3_TMP/luci-app-mwan3" feeds/luci/applications/luci-app-mwan3
-          rm -rf "$MWAN3_TMP"
-          # 追加 Enceka/luci-app-airoha-npu 1.4.0（独立维护版，明确适配 FiberHome HG5585F-CU，
-          # 支持实时状态与简体中文）；其 Makefile 显式声明 LUCI_NAME 并引用
-          # $(TOPDIR)/feeds/luci/luci.mk，放在 package/ 下即可被 defconfig 直接识别。
-          NPU_TMP="$(mktemp -d)"
-          git clone --depth=1 https://github.com/Enceka/luci-app-airoha-npu.git "$NPU_TMP/luci-app-airoha-npu"
-          test -f "$NPU_TMP/luci-app-airoha-npu/Makefile" \
-            || { echo "::error::Enceka luci-app-airoha-npu 源码克隆失败"; exit 1; }
-          rm -rf "$NPU_TMP/luci-app-airoha-npu/.git"
-          rm -rf package/luci-app-airoha-npu
-          cp -a "$NPU_TMP/luci-app-airoha-npu" package/luci-app-airoha-npu
-          rm -rf "$NPU_TMP"
+          # 统一第三方插件清单：只需修改根目录 plugins.json，无需改动本 workflow
+          python3 "$GITHUB_WORKSPACE/scripts/apply_plugins.py" 7581 "$PWD"
           ./scripts/feeds install -a
           # 兼容修复：immortalwrt/packages 于 2026-12-16 移除 feeds/packages/lang/rust，
           # Rust 构建宏已迁至 OpenWrt 主仓库 include/rust-package.mk；
