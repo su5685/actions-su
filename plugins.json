@@ -28,6 +28,15 @@
       "repo": "https://github.com/Enceka/luci-app-airoha-npu.git",
       "dest": "package/luci-app-airoha-npu",
       "strip_git": true
+    },
+    {
+      "name": "ddns-su (轻量动态 DNS 插件)",
+      "enabled": true,
+      "platforms": ["*"],
+      "type": "clone_replace",
+      "repo": "https://github.com/su5685/luci-app-ddns-su.git",
+      "dest": "package/luci-app-ddns-su",
+      "strip_git": true
     }
   ]
 }
