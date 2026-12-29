@@ -1,0 +1,229 @@
+name: Build PonWrt (FiberHome HG5585F CU)
+
+on:
+  workflow_dispatch:
+    inputs:
+      config_file:
+        description: "配置文件路径"
+        required: true
+        default: "configs/7581/fiberhome-hg5585f-cu.config"
+      enable_ccache:
+        description: "启用 ccache + dl 缓存加速（首次建缓存，后续编译大幅提速）"
+        type: boolean
+        default: true
+      upload_release:
+        description: "发布固件到 GitHub Releases"
+        type: boolean
+        default: true
+  # 如需每周自动同步 pbs05/ponwrt 最新代码并发布，取消下面两行注释：
+  # schedule:
+  #   - cron: "0 20 * * 0"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    env:
+      # 按编译器内容哈希校验，避免 CI 重建 toolchain 时间戳导致 ccache 失效
+      CCACHE_COMPILERCHECK: content
+      CCACHE_SLOPPINESS: file_macro,locale,time_macros
+      # 控制缓存体积，避免超出 GitHub 仓库 10 GB 免费缓存总额
+      CCACHE_MAXSIZE: 4G
+      TZ: Asia/Shanghai
+      SOURCE_REPO: https://github.com/pbs05/ponwrt.git
+      SOURCE_BRANCH: master
+      PROFILE: fiberhome_hg5585f-cu
+
+    steps:
+      - name: Checkout config repo
+        uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /opt/hostedtoolcache /usr/local/lib/android /usr/local/share/boost
+          sudo apt-get clean
+          df -h
+
+      - name: Install build dependencies
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y --no-install-recommends \
+            ack antlr3 asciidoc autoconf automake autopoint binutils bison build-essential \
+            bzip2 ccache clang cmake cpio curl device-tree-compiler ecj fastjar flex gawk gettext \
+            gcc-multilib g++-multilib git gnutls-dev gperf haveged help2man intltool \
+            lib32gcc-s1 libc6-dev-i386 libelf-dev libglib2.0-dev libgmp3-dev libltdl-dev \
+            libmpc-dev libmpfr-dev libncurses-dev libpython3-dev libreadline-dev \
+            libssl-dev libtool libyaml-dev libz-dev lld llvm lrzsz mkisofs msmtp nano \
+            ninja-build p7zip p7zip-full patch pkgconf python3 python3-pip python3-ply \
+            python3-docutils python3-pyelftools qemu-utils re2c rsync scons squashfs-tools \
+            subversion swig texinfo time uglifyjs upx-ucl unzip vim wget xmlto xsltproc xxd \
+            zlib1g-dev zstd
+
+      - name: Clone pbs05/ponwrt
+        id: source
+        run: |
+          git clone --depth=1 -b "${SOURCE_BRANCH}" "${SOURCE_REPO}" ponwrt
+          SHA=$(git -C ponwrt rev-parse --short HEAD)
+          DATE=$(date +'%Y%m%d')
+          echo "sha=${SHA}" >> "$GITHUB_OUTPUT"
+          echo "tag=ponwrt-hg5585f-cu-${DATE}-${SHA}" >> "$GITHUB_OUTPUT"
+          echo "Source: pbs05/ponwrt@${SOURCE_BRANCH} (${SHA})"
+
+      # 必须在 clone 之后恢复缓存，否则非空 ponwrt/ 目录会导致 git clone 失败
+      - name: Restore ccache & dl cache
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.enable_ccache }}
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ponwrt/.ccache
+            ponwrt/dl
+          key: ponwrt-ccache-hg5585f-cu-${{ hashFiles('configs/7581/**') }}-${{ github.run_id }}
+          restore-keys: |
+            ponwrt-ccache-hg5585f-cu-${{ hashFiles('configs/7581/**') }}-
+            ponwrt-ccache-hg5585f-cu-
+
+      - name: Update & install feeds
+        working-directory: ponwrt
+        run: |
+          ./scripts/feeds update -a
+          # 用 dl12345 的 nftables 版 mwan3 + LuCI 面板替换官方 feeds 同名包；
+          # 须在 feeds install 之前替换，确保索引与软链接都指向该版本。
+          MWAN3_TMP="$(mktemp -d)"
+          git clone --depth=1 -b openwrt-25.12 https://github.com/dl12345/mwan3.git "$MWAN3_TMP/mwan3"
+          git clone --depth=1 -b openwrt-25.12 https://github.com/dl12345/luci-app-mwan3.git "$MWAN3_TMP/luci-app-mwan3"
+          test -f "$MWAN3_TMP/mwan3/Makefile" -a -f "$MWAN3_TMP/luci-app-mwan3/Makefile" \
+            || { echo "::error::dl12345 mwan3 源码克隆失败"; exit 1; }
+          rm -rf feeds/routing/mwan3 feeds/luci/applications/luci-app-mwan3
+          cp -a "$MWAN3_TMP/mwan3" feeds/routing/mwan3
+          cp -a "$MWAN3_TMP/luci-app-mwan3" feeds/luci/applications/luci-app-mwan3
+          rm -rf "$MWAN3_TMP"
+          # 追加 Enceka/luci-app-airoha-npu 1.4.0（独立维护版，明确适配 FiberHome HG5585F-CU，
+          # 支持实时状态与简体中文）；其 Makefile 显式声明 LUCI_NAME 并引用
+          # $(TOPDIR)/feeds/luci/luci.mk，放在 package/ 下即可被 defconfig 直接识别。
+          NPU_TMP="$(mktemp -d)"
+          git clone --depth=1 https://github.com/Enceka/luci-app-airoha-npu.git "$NPU_TMP/luci-app-airoha-npu"
+          test -f "$NPU_TMP/luci-app-airoha-npu/Makefile" \
+            || { echo "::error::Enceka luci-app-airoha-npu 源码克隆失败"; exit 1; }
+          rm -rf "$NPU_TMP/luci-app-airoha-npu/.git"
+          rm -rf package/luci-app-airoha-npu
+          cp -a "$NPU_TMP/luci-app-airoha-npu" package/luci-app-airoha-npu
+          rm -rf "$NPU_TMP"
+          ./scripts/feeds install -a
+          # 兼容修复：immortalwrt/packages 于 2026-12-16 移除 feeds/packages/lang/rust，
+          # Rust 构建宏已迁至 OpenWrt 主仓库 include/rust-package.mk；
+          # 上游 pon_userspace 的 Makefile 仍引用旧路径，就地改为新路径。
+          grep -rl 'feeds/packages/lang/rust/rust-package.mk' feeds/pon_userspace/ --include=Makefile | while read -r f; do
+            sed -i 's|$(TOPDIR)/feeds/packages/lang/rust/rust-package.mk|$(INCLUDE_DIR)/rust-package.mk|g' "$f"
+          done
+          if grep -r 'feeds/packages/lang/rust/rust-package.mk' feeds/pon_userspace/ --include=Makefile; then
+            echo "::error::Rust 构建宏路径修复未生效"; exit 1
+          fi
+
+      - name: Apply .config
+        env:
+          CONFIG_FILE: ${{ inputs.config_file || 'configs/7581/fiberhome-hg5585f-cu.config' }}
+          ENABLE_CCACHE: ${{ github.event_name != 'workflow_dispatch' || inputs.enable_ccache }}
+        run: |
+          # 基线：上游完整配置（含 PON / Wi-Fi / LuCI 等全部软件包选择），
+          # 仓库中的 configs/*.config 只需写精简覆盖项即可。
+          test -f ponwrt/configs/an7581.config \
+            || { echo "::error::上游 configs/an7581.config 不存在，请检查源码结构"; exit 1; }
+          OVERRIDE="$PWD/${CONFIG_FILE}"
+          cp ponwrt/configs/an7581.config ponwrt/.config
+          cd ponwrt
+
+          # 强制收敛为单机型：上游 an7581.config 默认同时勾选 17 个设备。
+          # 采用 MULTI_PROFILE + PER_DEVICE_ROOTFS，使 image/an7581.mk 的
+          # DEVICE_PACKAGES（PON/BOSA/Wi-Fi/USB 等驱动）正确并入固件。
+          sed -i -E "/^CONFIG_TARGET_DEVICE_airoha_an7581_DEVICE_.*=y$/d" .config
+          sed -i -E "/^CONFIG_TARGET_DEVICE_PACKAGES_airoha_an7581_DEVICE_/d" .config
+          # 清除基线中被覆盖配置改写的同名符号，避免重复定义
+          grep -E '^CONFIG_' "${OVERRIDE}" | sed -E 's/^CONFIG_([A-Za-z0-9_-]+).*/\1/' | sort -u | while read -r key; do
+            sed -i -E "/^(# )?CONFIG_${key}(=| |$)/d" .config
+          done
+          cat "${OVERRIDE}" >> .config
+          if [ "${ENABLE_CCACHE}" != "true" ]; then
+            sed -i -E "/^CONFIG_(DEVEL|CCACHE|CCACHE_DIR)[= ]/d" .config
+          fi
+
+          make defconfig
+
+          # 校验关键配置生效，避免编译出全套机型或缺失驱动的镜像
+          grep -q "^CONFIG_TARGET_DEVICE_airoha_an7581_DEVICE_${PROFILE}=y$" .config \
+            || { echo "::error::机型锁定失败：未生成 ${PROFILE}"; exit 1; }
+          test "$(grep -c '^CONFIG_TARGET_DEVICE_airoha_an7581_DEVICE_.*=y$' .config)" -eq 1 \
+            || { echo "::error::存在多个已勾选机型，请检查 .config"; exit 1; }
+          grep -q "^CONFIG_TARGET_PER_DEVICE_ROOTFS=y$" .config \
+            || { echo "::error::PER_DEVICE_ROOTFS 未生效，DEVICE_PACKAGES 将不会并入固件"; exit 1; }
+
+      - name: Download sources
+        working-directory: ponwrt
+        run: |
+          make download -j$(nproc)
+          find dl -size -1024c -exec rm -f {} \;
+
+      - name: Build firmware
+        working-directory: ponwrt
+        env:
+          ENABLE_CCACHE: ${{ github.event_name != 'workflow_dispatch' || inputs.enable_ccache }}
+        run: |
+          if [ "${ENABLE_CCACHE}" = "true" ]; then
+            CCACHE_DIR="$PWD/.ccache" ccache -z || true
+          fi
+          # 新 Rust 构建宏默认使用 $(STAGING_DIR)/host/bin/cargo，
+          # 但 rust/host 实际装到 $(STAGING_DIR_HOST)/bin，且 prebuilt 包无 vendor 目录。
+          # 以 make 命令行变量（最高优先级）指向带 musl target 的宿主 rustup。
+          if command -v rustup >/dev/null 2>&1; then
+            rustup target add aarch64-unknown-linux-musl || true
+          fi
+          CARGO_BIN="$(command -v cargo 2>/dev/null || echo "$HOME/.cargo/bin/cargo")"
+          test -x "$CARGO_BIN" || { echo "::error::找不到宿主 cargo"; exit 1; }
+          RUSTC_BIN="$(dirname "$CARGO_BIN")/rustc"
+          MAKE_RUST_OVERRIDES=(CARGO="$CARGO_BIN" RUSTC="$RUSTC_BIN" CARGO_HOME="$HOME/.cargo" CARGO_PKG_ARGS="--locked")
+          echo "Rust overrides: ${MAKE_RUST_OVERRIDES[*]}"
+          make -j$(nproc) "${MAKE_RUST_OVERRIDES[@]}" || make -j1 V=s "${MAKE_RUST_OVERRIDES[@]}"
+          if [ "${ENABLE_CCACHE}" = "true" ]; then
+            echo "===== ccache 命中率统计 ====="
+            CCACHE_DIR="$PWD/.ccache" ccache -s || true
+          fi
+
+      - name: Collect artifacts
+        run: |
+          mkdir -p release
+          OUT="ponwrt/bin/targets/airoha/an7581"
+          ls -lh "$OUT"
+          find "$OUT" -maxdepth 1 -type f \
+            \( -name '*-sysupgrade.itb' -o -name '*-recovery.itb' \
+               -o -name 'sha256sums' -o -name '*.manifest' \) \
+            -exec cp -v {} release/ \;
+          test -n "$(find release -name '*-sysupgrade.itb' -print -quit)" \
+            || { echo "::error::未找到 sysupgrade.itb 固件镜像"; exit 1; }
+          ls -lh release/
+
+      - name: Publish GitHub Release
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.upload_release }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.source.outputs.tag }}
+          name: "PonWrt HG5585F CU ${{ steps.source.outputs.tag }}"
+          body: |
+            - Source: `pbs05/ponwrt@master` (`${{ steps.source.outputs.sha }}`)
+            - Target: `airoha/an7581` (Airoha AN7581)
+            - Profile: `fiberhome_hg5585f-cu` (FiberHome HG5585F CU · 4×GE)
+            - Config: `${{ inputs.config_file || 'configs/7581/fiberhome-hg5585f-cu.config' }}`
+          files: release/*
+
+      # 即使编译失败也保存已产出的 ccache / dl，避免排错时每次全量重编
+      - name: Save ccache & dl cache
+        if: ${{ always() && (github.event_name != 'workflow_dispatch' || inputs.enable_ccache) }}
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ponwrt/.ccache
+            ponwrt/dl
+          key: ponwrt-ccache-hg5585f-cu-${{ hashFiles('configs/7581/**') }}-${{ github.run_id }}

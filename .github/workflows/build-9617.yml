@@ -1,0 +1,223 @@
+name: Build RTL9617C Firmware (Youhua PT1570-R10)
+
+on:
+  workflow_dispatch:
+    inputs:
+      config_file:
+        description: "配置文件路径"
+        required: true
+        default: "configs/9617/youhua-pt1570-r10-4ge.config"
+      enable_ccache:
+        description: "启用 ccache + dl 缓存加速（首次建缓存，后续编译大幅提速）"
+        type: boolean
+        default: true
+      use_rust_prebuilt:
+        description: "使用 ImmortalWrt 预编译 Rust 工具链（避免从源码编译 LLVM）"
+        type: boolean
+        default: true
+      upload_release:
+        description: "发布固件到 GitHub Releases"
+        type: boolean
+        default: true
+  # 如需每周自动同步 crysister/rtl9617c-immortalwrt 最新代码并发布，取消下面两行注释：
+  # schedule:
+  #   - cron: "0 20 * * 0"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    env:
+      # 按编译器内容哈希校验，避免 CI 重建 toolchain 时间戳导致 ccache 失效
+      CCACHE_COMPILERCHECK: content
+      CCACHE_SLOPPINESS: file_macro,locale,time_macros
+      # 控制缓存体积，避免超出 GitHub 仓库 10 GB 免费缓存总额
+      CCACHE_MAXSIZE: 4G
+      TZ: Asia/Shanghai
+      SOURCE_REPO: https://github.com/crysister/rtl9617c-immortalwrt.git
+      SOURCE_BRANCH: master
+      PROFILE: youhua_pt1570_r10_4ge
+
+    steps:
+      - name: Checkout config repo
+        uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /opt/hostedtoolcache /usr/local/lib/android /usr/local/share/boost
+          df -h
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y \
+            ack antlr3 asciidoc autoconf automake autopoint binutils bison build-essential \
+            bzip2 ccache clang cmake cpio curl device-tree-compiler file flex gawk gettext \
+            gcc-multilib g++-multilib git gperf haveged help2man intltool \
+            lib32gcc-s1 libc6-dev-i386 libelf-dev libglib2.0-dev libgmp3-dev libltdl-dev \
+            libmpc-dev libmpfr-dev libncurses-dev libpython3-dev libreadline-dev \
+            libssl-dev libtool libyaml-dev lld llvm ninja-build p7zip p7zip-full patch \
+            pkgconf python3 python3-pip python3-ply python3-docutils python3-pyelftools \
+            qemu-utils re2c rsync scons squashfs-tools subversion swig texinfo time \
+            uglifyjs upx-ucl unzip wget xmlto xsltproc xxd zlib1g-dev zstd
+
+      - name: Clone crysister/rtl9617c-immortalwrt
+        id: source
+        run: |
+          git clone --depth=1 -b "${SOURCE_BRANCH}" "${SOURCE_REPO}" openwrt
+          SHA=$(git -C openwrt rev-parse --short HEAD)
+          DATE=$(date +'%Y%m%d')
+          echo "sha=${SHA}" >> "$GITHUB_OUTPUT"
+          echo "tag=rtl9617c-pt1570-r10-${DATE}-${SHA}" >> "$GITHUB_OUTPUT"
+          echo "Source: crysister/rtl9617c-immortalwrt@${SOURCE_BRANCH} (${SHA})"
+
+      # 必须在 clone 之后恢复缓存，否则非空 openwrt/ 目录会导致 git clone 失败
+      - name: Restore ccache & dl cache
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.enable_ccache }}
+        uses: actions/cache@v4
+        with:
+          path: |
+            openwrt/.ccache
+            openwrt/dl
+          key: rtl9617c-ccache-${{ hashFiles('configs/9617/**') }}-${{ github.run_id }}
+          restore-keys: |
+            rtl9617c-ccache-${{ hashFiles('configs/9617/**') }}-
+            rtl9617c-ccache-
+
+      - name: Update & install feeds
+        working-directory: openwrt
+        run: |
+          ./scripts/feeds update -a
+          # rtl9617c-packages 以 git submodule 聚合多个子仓库，需递归拉齐
+          if [ -f feeds/rtl9617c/.gitmodules ]; then
+            (cd feeds/rtl9617c && git submodule update --init --recursive)
+          fi
+          ./scripts/feeds install -a
+          if [ -d feeds/rtl9617c ]; then
+            ./scripts/feeds install -a -f -p rtl9617c
+          fi
+          # 可选的 LuCI 首页补丁（与上游一致，幂等且失败不中断）
+          if [ -x feeds/rtl9617c/apply-luci-patches.sh ]; then
+            ./feeds/rtl9617c/apply-luci-patches.sh || true
+          fi
+
+      - name: Apply .config
+        env:
+          CONFIG_FILE: ${{ inputs.config_file || 'configs/9617/youhua-pt1570-r10-4ge.config' }}
+          ENABLE_CCACHE: ${{ github.event_name != 'workflow_dispatch' || inputs.enable_ccache }}
+          USE_RUST_PREBUILT: ${{ github.event_name != 'workflow_dispatch' || inputs.use_rust_prebuilt }}
+        run: |
+          # 基线：上游精简基准配置（公共 RTL9617C 套件 + LuCI 中文 + 网络/常用插件），
+          # 仓库中的 configs/*.config 只需写机型锁定与插件覆盖项。
+          test -f openwrt/configs/taurus.config \
+            || { echo "::error::上游 configs/taurus.config 不存在，请检查源码结构"; exit 1; }
+          OVERRIDE="$PWD/${CONFIG_FILE}"
+          cp openwrt/configs/taurus.config openwrt/.config
+          cd openwrt
+          cat "${OVERRIDE}" >> .config
+          # 强制锁定目标平台与单机型，防止 defconfig 静默剔除或 choice 冲突。
+          # 使用 MULTI_PROFILE + PER_DEVICE_ROOTFS：这样 image/Makefile 中的
+          # DEVICE_PACKAGES（PON/PE/Wi-Fi 驱动）才会真正并入固件。
+          sed -i -E "/^CONFIG_TARGET_(taurus|rtl9617c)[=_]|^# CONFIG_TARGET_(taurus|rtl9617c)[ =_]/d" .config
+          sed -i -E "/^CONFIG_TARGET_DEVICE_|^# CONFIG_TARGET_DEVICE_/d" .config
+          sed -i -E "/^CONFIG_TARGET_(ALL_PROFILES|MULTI_PROFILE|PER_DEVICE_ROOTFS)[=_]|^# CONFIG_TARGET_(ALL_PROFILES|MULTI_PROFILE|PER_DEVICE_ROOTFS)[ =_]/d" .config
+          {
+            echo "CONFIG_TARGET_taurus=y"
+            echo "CONFIG_TARGET_taurus_generic=y"
+            echo "CONFIG_TARGET_ALL_PROFILES=n"
+            echo "CONFIG_TARGET_MULTI_PROFILE=y"
+            echo "CONFIG_TARGET_PER_DEVICE_ROOTFS=y"
+            echo "CONFIG_TARGET_DEVICE_taurus_generic_DEVICE_${PROFILE}=y"
+            echo "CONFIG_TARGET_DEVICE_PACKAGES_taurus_generic_DEVICE_${PROFILE}=\"\""
+          } >> .config
+
+          if [ "${ENABLE_CCACHE}" = "true" ]; then
+            sed -i -E '/^#? ?CONFIG_(DEVEL|CCACHE|CCACHE_DIR)[= ]/d' .config
+            printf 'CONFIG_DEVEL=y\nCONFIG_CCACHE=y\nCONFIG_CCACHE_DIR=""\n' >> .config
+          fi
+          if [ "${USE_RUST_PREBUILT}" = "true" ]; then
+            sed -i -E '/^#? ?CONFIG_(RUST_TOOLCHAINOPTS|RUST_TOOLCHAIN_NONE|RUST_TOOLCHAIN_BUILD|RUST_TOOLCHAIN_PREBUILT|USE_RUST_BUILD|USE_RUST_PREBUILT|USE_RUST_HOST|USE_RUST_TOOLCHAIN|KERNEL_RUST|BUILD_BINDGEN|USE_CBINDGEN|USE_CORROSION)[= ]/d' .config
+            {
+              echo "CONFIG_RUST_TOOLCHAINOPTS=y"
+              echo "# CONFIG_RUST_TOOLCHAIN_NONE is not set"
+              echo "# CONFIG_RUST_TOOLCHAIN_BUILD is not set"
+              echo "CONFIG_RUST_TOOLCHAIN_PREBUILT=y"
+              echo "# CONFIG_RUST_TOOLCHAIN_HOST is not set"
+              echo "CONFIG_USE_RUST_PREBUILT=y"
+              echo "CONFIG_USE_RUST_TOOLCHAIN=y"
+              echo "# CONFIG_KERNEL_RUST is not set"
+              echo "# CONFIG_BUILD_BINDGEN is not set"
+              echo "# CONFIG_USE_CBINDGEN is not set"
+              echo "# CONFIG_USE_CORROSION is not set"
+            } >> .config
+          fi
+
+          make defconfig
+
+          # 校验关键机型符号确实生效，避免编译出无目标设备的空镜像
+          grep -q "^CONFIG_TARGET_DEVICE_taurus_generic_DEVICE_${PROFILE}=y$" .config \
+            || { echo "::error::机型锁定失败：未生成 ${PROFILE}"; exit 1; }
+          grep -q "^CONFIG_TARGET_PER_DEVICE_ROOTFS=y$" .config \
+            || { echo "::error::PER_DEVICE_ROOTFS 未生效，DEVICE_PACKAGES 将不会并入固件"; exit 1; }
+
+      - name: Download sources
+        working-directory: openwrt
+        run: |
+          # actions/cache 恢复的 go-mod-cache 可能残留不完整模块（缺 internal/ 子包），重建避免 frp 编译失败
+          rm -rf dl/go-mod-cache
+          make download -j$(nproc)
+          find dl -size -1024c -exec rm -f {} \;
+
+      - name: Build firmware
+        working-directory: openwrt
+        env:
+          ENABLE_CCACHE: ${{ github.event_name != 'workflow_dispatch' || inputs.enable_ccache }}
+        run: |
+          if [ "${ENABLE_CCACHE}" = "true" ]; then
+            CCACHE_DIR="$PWD/.ccache" ccache -z || true
+          fi
+          # 预编译 Rust 工具链不含 aarch64-unknown-linux-musl 目标 std；
+          # 按上游 openwrt-builder.yml 显式指定带 musl target 的宿主 rustup cargo。
+          if command -v cargo >/dev/null 2>&1; then
+            export RTL9617C_CARGO="$(command -v cargo)"
+            export RTL9617C_USE_HOST_RUST=0
+            echo "RTL9617C_CARGO=${RTL9617C_CARGO}"
+          elif [ -x "$HOME/.cargo/bin/cargo" ]; then
+            export RTL9617C_CARGO="$HOME/.cargo/bin/cargo"
+            export RTL9617C_USE_HOST_RUST=0
+            echo "RTL9617C_CARGO=${RTL9617C_CARGO}"
+          fi
+          make -j$(nproc) || make -j1 V=s
+          if [ "${ENABLE_CCACHE}" = "true" ]; then
+            echo "===== ccache 命中率统计 ====="
+            CCACHE_DIR="$PWD/.ccache" ccache -s || true
+          fi
+
+      - name: Collect artifacts
+        run: |
+          mkdir -p release
+          OUT="openwrt/bin/targets/taurus/generic"
+          ls -lh "$OUT"
+          find "$OUT" -maxdepth 1 -type f \
+            \( -name '*-squashfs-sysupgrade.itb' -o -name '*-initramfs-recovery.itb' \
+               -o -name 'sha256sums' -o -name '*.manifest' \) \
+            -exec cp -v {} release/ \;
+          test -n "$(find release -name '*-squashfs-sysupgrade.itb' -print -quit)" \
+            || { echo "::error::未找到 sysupgrade.itb 固件镜像"; exit 1; }
+          ls -lh release/
+
+      - name: Publish GitHub Release
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.upload_release }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.source.outputs.tag }}
+          name: "RTL9617C PT1570-R10 ${{ steps.source.outputs.tag }}"
+          body: |
+            - Source: `crysister/rtl9617c-immortalwrt@master` (`${{ steps.source.outputs.sha }}`)
+            - Target: `taurus/generic`
+            - Profile: `youhua_pt1570_r10_4ge` (SUPPORTED_DEVICES: `youhua,pt1570-r10-4ge`)
+            - Config: `${{ inputs.config_file || 'configs/9617/youhua-pt1570-r10-4ge.config' }}`
+          files: release/*
