@@ -5,16 +5,21 @@
     {
       "name": "dl12345 mwan3 (nftables 版)",
       "enabled": true,
-      "platforms": ["*"],
+      "platforms": [
+        "*"
+      ],
       "type": "clone_replace",
       "repo": "https://github.com/dl12345/mwan3.git",
       "branch": "openwrt-25.12",
-      "dest": "feeds/routing/mwan3"
+      "dest": "feeds/packages/net/mwan3",
+      "comment": "ponwrt/immortalwrt 的 mwan3 位于 feeds/packages/net/mwan3；feeds/routing 来自 openwrt/routing，不含 mwan3"
     },
     {
       "name": "dl12345 luci-app-mwan3",
       "enabled": true,
-      "platforms": ["*"],
+      "platforms": [
+        "*"
+      ],
       "type": "clone_replace",
       "repo": "https://github.com/dl12345/luci-app-mwan3.git",
       "branch": "openwrt-25.12",
@@ -23,7 +28,9 @@
     {
       "name": "Enceka luci-app-airoha-npu",
       "enabled": true,
-      "platforms": ["*"],
+      "platforms": [
+        "*"
+      ],
       "type": "clone_replace",
       "repo": "https://github.com/Enceka/luci-app-airoha-npu.git",
       "dest": "package/luci-app-airoha-npu",
