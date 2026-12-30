@@ -35,6 +35,20 @@
       "repo": "https://github.com/Enceka/luci-app-airoha-npu.git",
       "dest": "package/luci-app-airoha-npu",
       "strip_git": true
+    },
+    {
+      "name": "ZWRT luci-theme-design (Design 主题 v7.2)",
+      "enabled": true,
+      "platforms": [
+        "7581"
+      ],
+      "type": "clone_replace",
+      "repo": "https://github.com/fxfall/ZWRT.git",
+      "branch": "next",
+      "subdir": "package/fxfall/luci-theme-design",
+      "dest": "package/luci-theme-design",
+      "strip_git": true,
+      "comment": "仅 7581（HG5585F）需要；ZWRT 源码树本身已自带该包，故不加到 zwrt 平台，避免重名"
     }
   ]
 }

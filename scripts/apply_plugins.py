@@ -7,6 +7,7 @@ Usage:
 Runs after `./scripts/feeds update -a` and before `./scripts/feeds install -a`.
 Supported item types:
   - clone_replace: shallow-clone a repo and replace <source_dir>/<dest>
+                   (optional "subdir": sparse-clone only that directory)
   - feed_source:   append one line (e.g. "src-git extra https://...") to feeds.conf.default
 """
 
@@ -111,13 +112,27 @@ def main():
         tmp = tempfile.mkdtemp(prefix="plugin-")
         try:
             checkout = os.path.join(tmp, "src")
+            subdir = (item.get("subdir") or "").strip("/")
             cmd = ["git", "clone", "--depth=1"]
+            if subdir:
+                # 只取指定子目录：blobless + sparse 克隆，避免拉整个大仓库
+                cmd += ["--filter=blob:none", "--sparse"]
             if item.get("branch"):
                 cmd += ["-b", item["branch"]]
             cmd += [repo, checkout]
             run(cmd)
-            if not os.path.isfile(os.path.join(checkout, "Makefile")):
-                print(f"::error::{name}: 克隆结果缺少 Makefile: {checkout}", file=sys.stderr)
+            if subdir:
+                run(["git", "-C", checkout, "sparse-checkout", "set", subdir])
+                src = os.path.join(checkout, subdir)
+                src_real = os.path.realpath(src)
+                checkout_real = os.path.realpath(checkout)
+                if src_real == checkout_real or not src_real.startswith(checkout_real + os.sep):
+                    print(f"::error::{name}: subdir 越界: {subdir}", file=sys.stderr)
+                    return 1
+            else:
+                src = checkout
+            if not os.path.isfile(os.path.join(src, "Makefile")):
+                print(f"::error::{name}: 克隆结果缺少 Makefile: {src}", file=sys.stderr)
                 return 1
             os.makedirs(os.path.dirname(target), exist_ok=True)
             if os.path.islink(target) or os.path.isfile(target):
@@ -125,7 +140,7 @@ def main():
             elif os.path.isdir(target):
                 shutil.rmtree(target)
             copy_ignore = shutil.ignore_patterns(".git") if item.get("strip_git") else None
-            shutil.copytree(checkout, target, ignore=copy_ignore)
+            shutil.copytree(src, target, ignore=copy_ignore)
             print(f"[ok] {name} -> {dest}")
             applied += 1
         finally:
