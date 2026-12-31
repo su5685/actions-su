@@ -35,6 +35,58 @@
       "repo": "https://github.com/Enceka/luci-app-airoha-npu.git",
       "dest": "package/luci-app-airoha-npu",
       "strip_git": true
+    },
+    {
+      "name": "huladabang luci-theme-maofan (猫点饭主题)",
+      "enabled": true,
+      "platforms": [
+        "*"
+      ],
+      "type": "clone_replace",
+      "repo": "https://github.com/huladabang/luci-theme-maofan.git",
+      "subdir": "packages/luci-theme-maofan",
+      "dest": "package/luci-theme-maofan",
+      "strip_git": true,
+      "comment": "多包仓库，按子目录分别取出；主题本体可独立安装，仅依赖 luci-base"
+    },
+    {
+      "name": "huladabang luci-app-maofan (猫点饭仪表盘)",
+      "enabled": true,
+      "platforms": [
+        "*"
+      ],
+      "type": "clone_replace",
+      "repo": "https://github.com/huladabang/luci-theme-maofan.git",
+      "subdir": "packages/luci-app-maofan",
+      "dest": "package/luci-app-maofan",
+      "strip_git": true,
+      "comment": "依赖 maofan-data；提供 主页/仪表盘 视图"
+    },
+    {
+      "name": "huladabang maofan-data (猫点饭数据后端)",
+      "enabled": true,
+      "platforms": [
+        "*"
+      ],
+      "type": "clone_replace",
+      "repo": "https://github.com/huladabang/luci-theme-maofan.git",
+      "subdir": "packages/maofan-data",
+      "dest": "package/maofan-data",
+      "strip_git": true,
+      "comment": "ucode 采集与 rpcd 后端，依赖 ucode/ucode-mod-fs/ubus/uci 与 rpcd"
+    },
+    {
+      "name": "huladabang maofan-stun (NAT 类型探测)",
+      "enabled": true,
+      "platforms": [
+        "*"
+      ],
+      "type": "clone_replace",
+      "repo": "https://github.com/huladabang/luci-theme-maofan.git",
+      "subdir": "packages/maofan-stun",
+      "dest": "package/maofan-stun",
+      "strip_git": true,
+      "comment": "纯 C 无外部依赖，供 maofan-data 做 RFC5780 NAT 探测；不复刻 GL.iNet 专用的 maofan-screen"
     }
   ]
 }

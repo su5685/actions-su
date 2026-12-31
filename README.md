@@ -50,7 +50,7 @@ python3 "$GITHUB_WORKSPACE/scripts/apply_plugins.py" <平台> "$PWD"
 字段说明：
 - `enabled`：`false` 可临时停用
 - `platforms`：`["7581"]` / `["9617"]` / `["zwrt"]` 限定平台；省略或 `["*"]` 表示三个平台全部生效
-- `type: "clone_replace"`：浅克隆 `repo`（可选 `branch`），替换源码树中的 `dest`（相对路径）；`strip_git: true` 时不复制 `.git`（用于 `package/` 下的插件）
+- `type: "clone_replace"`：浅克隆 `repo`（可选 `branch`），替换源码树中的 `dest`（相对路径）；`strip_git: true` 时不复制 `.git`（用于 `package/` 下的插件）；可选 `subdir` 只稀疏克隆仓库里的某个子目录（如从 `huladabang/luci-theme-maofan` 取 `packages/luci-theme-maofan`）
 - `type: "feed_source"`：向 `feeds.conf.default` 追加一行 `line`（如 `src-git extra https://...`）并单独 update 该 feed
 
 示例：给三个平台都替换成 dl12345 版 mwan3，只需加入：
@@ -63,7 +63,7 @@ python3 "$GITHUB_WORKSPACE/scripts/apply_plugins.py" <平台> "$PWD"
   "dest": "feeds/routing/mwan3"
 }
 ```
-当前清单的 3 项（dl12345 `mwan3`、`luci-app-mwan3`、Enceka `luci-app-airoha-npu`）均为 `["*"]` 全平台生效：源码会进入三个平台的构建树，但是否真正编入固件仍由各平台 `configs/<平台>/*.config` 中的 `CONFIG_PACKAGE_*` 决定（目前仅 7581 的 5585 配置启用了 `mwan3`、`luci-app-mwan3`、`luci-i18n-mwan3-zh-cn` 与 `luci-app-airoha-npu`、`luci-i18n-airoha-npu-zh-cn`；9617 / ZWRT 未启用）。
+当前清单的 7 项均为 `["*"]` 全平台生效：dl12345 `mwan3`、`luci-app-mwan3`、Enceka `luci-app-airoha-npu`，以及 `huladabang/luci-theme-maofan` 仓库按子目录取出的 `luci-theme-maofan`、`luci-app-maofan`、`maofan-data`、`maofan-stun`（其 GL.iNet 专用 `maofan-screen` 未收录）。源码会进入三个平台的构建树，但是否真正编入固件仍由各平台 `configs/<平台>/*.config` 中的 `CONFIG_PACKAGE_*` 决定（目前仅 7581 的 5585 配置启用了 `mwan3`、`luci-app-mwan3`、`luci-i18n-mwan3-zh-cn` 与 `luci-app-airoha-npu`、`luci-i18n-airoha-npu-zh-cn`；9617 / ZWRT 未启用；maofan 系列尚未在任何平台启用）。
 
 ## 平台兼容修复（各 workflow 保留）
 
