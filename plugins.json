@@ -87,6 +87,18 @@
       "dest": "package/maofan-stun",
       "strip_git": true,
       "comment": "纯 C 无外部依赖，供 maofan-data 做 RFC5780 NAT 探测；不复刻 GL.iNet 专用的 maofan-screen"
+    },
+    {
+      "name": "su5685 luci-app-vlucky (Vlucky 四合一工具)",
+      "enabled": true,
+      "platforms": [
+        "*"
+      ],
+      "type": "clone_replace",
+      "repo": "https://github.com/su5685/luci-app-vlucky.git",
+      "dest": "package/luci-app-vlucky",
+      "strip_git": true,
+      "comment": "单包仓库（根目录 Makefile），含 luci-app-vlucky 完整包及 base/ddns/connlimit/forward/wol 拆分包，二选一安装；依赖 curl/openssl-util/ip/firewall4/kmod-nft-connlimit/socat/etherwake"
     }
   ]
 }

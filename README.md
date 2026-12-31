@@ -63,7 +63,7 @@ python3 "$GITHUB_WORKSPACE/scripts/apply_plugins.py" <平台> "$PWD"
   "dest": "feeds/routing/mwan3"
 }
 ```
-当前清单的 7 项均为 `["*"]` 全平台生效：dl12345 `mwan3`、`luci-app-mwan3`、Enceka `luci-app-airoha-npu`，以及 `huladabang/luci-theme-maofan` 仓库按子目录取出的 `luci-theme-maofan`、`luci-app-maofan`、`maofan-data`、`maofan-stun`（其 GL.iNet 专用 `maofan-screen` 未收录）。源码会进入三个平台的构建树，但是否真正编入固件仍由各平台 `configs/<平台>/*.config` 中的 `CONFIG_PACKAGE_*` 决定（目前仅 7581 的 5585 配置启用了 `mwan3`、`luci-app-mwan3`、`luci-i18n-mwan3-zh-cn` 与 `luci-app-airoha-npu`、`luci-i18n-airoha-npu-zh-cn`；9617 / ZWRT 未启用；maofan 系列尚未在任何平台启用）。
+当前清单的 8 项均为 `["*"]` 全平台生效：dl12345 `mwan3`、`luci-app-mwan3`、Enceka `luci-app-airoha-npu`，`huladabang/luci-theme-maofan` 仓库按子目录取出的 `luci-theme-maofan`、`luci-app-maofan`、`maofan-data`、`maofan-stun`（其 GL.iNet 专用 `maofan-screen` 未收录），以及 `su5685/luci-app-vlucky`。源码会进入三个平台的构建树，但是否真正编入固件仍由各平台 `configs/<平台>/*.config` 中的 `CONFIG_PACKAGE_*` 决定（目前仅 7581 的 5585 配置启用了 `mwan3`、`luci-app-mwan3`、`luci-i18n-mwan3-zh-cn` 与 `luci-app-airoha-npu`、`luci-i18n-airoha-npu-zh-cn`；9617 / ZWRT 未启用；maofan 系列与 vlucky 尚未在任何平台启用）。
 
 ## 平台兼容修复（各 workflow 保留）
 
