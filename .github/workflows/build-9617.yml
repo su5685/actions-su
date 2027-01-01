@@ -180,13 +180,21 @@ jobs:
 
           if [ "${KMODS_MODE}" = "embed" ]; then
             # CONFIG_ALL_KMODS 只让 kmod 默认 =m（编译但不装进固件）。
-            # 直接编入固件需把 kmod 逐个由 =m 改为 =y；defconfig 展开依赖后可能
-            # 又出现新的 =m kmod，因此循环翻转直至全部 =y 或达到上限。
-            for round in 1 2 3 4 5 6 7 8; do
-              KMOD_M=$(grep -cE '^CONFIG_PACKAGE_kmod-[^=]+=m$' .config || true)
-              [ "${KMOD_M}" -eq 0 ] && break
-              echo "embed round ${round}: 将 ${KMOD_M} 个 kmod 由 =m 改为 =y"
-              sed -i -E 's/^(CONFIG_PACKAGE_kmod-[^=]+)=m$/\1=y/' .config
+            # 直接编入固件需把 kmod 逐个由 =m 改为 =y；同时 CONFIG_ALL_KMODS 也会把
+            # hardware-support 的特性门控包（audio/video/input/...-support）默认设为 =m，
+            # 而 kmod-sound-*/kmod-drm-*/kmod-hid 等以它们为硬依赖（DEPENDS:=audio-support 等），
+            # 不一起改为 =y 会被 kconfig 压回 =m。defconfig 展开依赖后可能又出现新的 =m，
+            # 因此循环翻转直至全部 =y 或达到上限。
+            SUPPORT_PKGS="audio-support video-support accel-support input-support dvb-support kvm-support printer-support scanner-support hidraw-support"
+            SUPPORT_RE=$(printf '%s\n' ${SUPPORT_PKGS} | paste -sd'|' -)
+            FLIP_SYM_RE="CONFIG_PACKAGE_(kmod-[^=]+|${SUPPORT_RE})"
+            # 基线配置里若把门控包显式写成未选中，先解除，避免其依赖的 kmod 永远无法 =y
+            sed -i -E "s/^# (CONFIG_PACKAGE_(${SUPPORT_RE})) is not set$/\1=y/" .config
+            for round in 1 2 3 4 5 6 7 8 9 10 11 12; do
+              PENDING=$(grep -cE "^${FLIP_SYM_RE}=m$" .config || true)
+              [ "${PENDING}" -eq 0 ] && break
+              echo "embed round ${round}: 将 ${PENDING} 个 kmod/依赖门控包由 =m 改为 =y"
+              sed -i -E "s/^(${FLIP_SYM_RE})=m$/\1=y/" .config
               make defconfig
             done
             KMOD_Y=$(grep -cE '^CONFIG_PACKAGE_kmod-[^=]+=y$' .config || true)
@@ -196,7 +204,7 @@ jobs:
               echo "::warning::仍为 =m 的 kmod（未编入固件）:"
               grep -E '^CONFIG_PACKAGE_kmod-[^=]+=m$' .config | sed -E 's/^CONFIG_PACKAGE_(kmod-[^=]+)=m$/\1/' | tr '\n' ' '
               echo
-              echo "::error::仍有 ${KMOD_LEFT} 个 kmod 无法切换为 =y，嵌入不完整"
+              echo "::error::仍有 ${KMOD_LEFT} 个 kmod 无法切换为 =y（依赖未满足或目标平台不支持），嵌入不完整"
               exit 1
             fi
             test "${KMOD_Y}" -gt 0 \
