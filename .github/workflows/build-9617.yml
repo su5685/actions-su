@@ -283,6 +283,22 @@ jobs:
           fi
           test -n "$(find release -name '*-squashfs-sysupgrade.itb' -print -quit)" \
             || { echo "::error::未找到 sysupgrade.itb 固件镜像"; exit 1; }
+          # 固件文件名加入构建日期（YYYYMMDD，北京时间），便于区分同源码的多次构建
+          DATE=$(TZ='Asia/Shanghai' date +'%Y%m%d')
+          for f in release/*.itb release/*.bin release/*.img; do
+            [ -f "$f" ] || continue
+            bn=$(basename "$f")
+            new_bn=$(printf '%s\n' "$bn" | sed -E "s/-(squashfs|initramfs|sysupgrade|factory|recovery|kernel|ubi|nand|nor|emmc)([.-])/-${DATE}-\1\2/")
+            if [ "$new_bn" = "$bn" ]; then
+              stem="${bn%.*}"
+              ext="${bn##*.}"
+              new_bn="${stem}-${DATE}.${ext}"
+            fi
+            mv -v "release/$bn" "release/$new_bn"
+            if [ -f release/sha256sums ]; then
+              sed -i "s|\*${bn}\$|*${new_bn}|" release/sha256sums
+            fi
+          done
           ls -lh release/
 
       - name: Publish GitHub Release

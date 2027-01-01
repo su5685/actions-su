@@ -30,7 +30,7 @@
 
 通用参数：`config_file`（配置文件路径）、`enable_ccache`（ccache + dl 缓存加速）、`upload_release`（7581 / 9617）；9617 另有 `use_rust_prebuilt`。kmod 相关选项分两种：ZWRT 为布尔 `all_kmods`（勾选后追加 `CONFIG_ALL_KMODS=y`，额外编译全部 kmod 并把 `bin/targets/zte/zx279133/packages` 打包为 `zwrt-kmods-packages.tar.zst`）；7581 / 9617 为下拉选项 `kmods_mode`：`none` 不额外编译，`archive` 全部编译并打包为 `[ponwrt|rtl9617c]-kmods-packages.tar.zst`，`embed` 全部编译并能编入固件的 kmod 由 `=m` 循环切换为 `=y` 直接装进固件 rootfs（镜像体积显著增大，模块会出现在 `/etc/modules.d` 开机尝试加载；若仍有 kmod 因依赖/冲突无法切为 `=y`，构建会在 Apply .config 阶段列出名单并报错终止）。
 
-编译成功后自动发布到本仓库 Releases，产物含 `sysupgrade.itb`、`sha256sums` 与 `.manifest`。
+编译成功后自动发布到本仓库 Releases，产物含 `sysupgrade.itb`、`sha256sums` 与 `.manifest`。固件镜像文件名会自动插入构建日期（北京时间 `YYYYMMDD`），例如 `ponwrt-airoha-an7581-fiberhome_hg5585f-cu-20270102-squashfs-sysupgrade.itb`，`sha256sums` 中的对应条目同步更新。
 
 ## 配置方式
 
