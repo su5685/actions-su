@@ -28,7 +28,7 @@
 | `Build RTL9617C Firmware (Youhua PT1570-R10)` | `crysister/rtl9617c-immortalwrt@master` | `taurus/generic` · `youhua_pt1570_r10_4ge` | `configs/9617/youhua-pt1570-r10-4ge.config` |
 | `Build ZWRT Firmware` | `fxfall/ZWRT@next` | `zte/zx279133` · `skyworth_sk-d840n` | `configs/zwrt/sk740n.config` |
 
-通用参数：`config_file`（配置文件路径）、`enable_ccache`（ccache + dl 缓存加速）、`all_kmods`（勾选后追加 `CONFIG_ALL_KMODS=y`，额外编译全部 kmod 并把 `bin/targets/<target>/<subtarget>/packages` 打包为 `<prefix>-kmods-packages.tar.zst` 一并发布，三个平台均支持）；另按平台有 `use_rust_prebuilt`（9617）、`upload_release`（7581 / 9617）。
+通用参数：`config_file`（配置文件路径）、`enable_ccache`（ccache + dl 缓存加速）、`all_kmods`、`upload_release`（7581 / 9617）；9617 另有 `use_rust_prebuilt`。`all_kmods` 三平台行为不同：ZWRT 勾选后追加 `CONFIG_ALL_KMODS=y`，额外编译全部 kmod 并把 `bin/targets/zte/zx279133/packages` 打包为 `zwrt-kmods-packages.tar.zst`；7581 / 9617 勾选后把全部 kmod 由 `=m` 改为 `=y` 直接编入固件 rootfs（不单独打包，镜像体积显著增大，且所有模块都会出现在 `/etc/modules.d` 开机尝试加载），构建日志会打印嵌入数量并在 manifest 中校验。
 
 编译成功后自动发布到本仓库 Releases，产物含 `sysupgrade.itb`、`sha256sums` 与 `.manifest`。
 

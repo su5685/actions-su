@@ -12,7 +12,7 @@ on:
         type: boolean
         default: true
       all_kmods:
-        description: "同时编译全部 kmod 模块并打包（适合自建 kmod 源）"
+        description: "同时编译全部 kmod 并直接编入固件（体积显著增大，仅自用测试）"
         type: boolean
         default: false
       upload_release:
@@ -145,6 +145,25 @@ jobs:
           if [ "${ALL_KMODS}" = "true" ]; then
             grep -q '^CONFIG_ALL_KMODS=y$' .config \
               || { echo "::error::CONFIG_ALL_KMODS 未生效，全部 kmod 将不会被编译"; exit 1; }
+            # CONFIG_ALL_KMODS 只让 kmod 默认 =m（编译但不装进固件）。
+            # 要直接编入固件，需把全部已选中的 kmod 从 =m 改为 =y，再 defconfig 解析依赖。
+            KMOD_M=$(grep -cE '^CONFIG_PACKAGE_kmod-[^=]+=m$' .config || true)
+            test "${KMOD_M}" -gt 0 \
+              || { echo "::error::未找到 CONFIG_PACKAGE_kmod-*=m，无法把全部 kmod 编入固件"; exit 1; }
+            echo "All kmods: ${KMOD_M} 个由 =m 切换为 =y，编入固件 rootfs"
+            echo "${KMOD_M}" > "$GITHUB_WORKSPACE/.kmod_expected"
+            sed -i -E 's/^(CONFIG_PACKAGE_kmod-[^=]+)=m$/\1=y/' .config
+            make defconfig
+            KMOD_Y=$(grep -cE '^CONFIG_PACKAGE_kmod-[^=]+=y$' .config || true)
+            KMOD_LEFT=$(grep -cE '^CONFIG_PACKAGE_kmod-[^=]+=m$' .config || true)
+            echo "All kmods embedded: =y ${KMOD_Y}（待嵌入 ${KMOD_M}），仍为 =m 的 ${KMOD_LEFT} 个"
+            if [ "${KMOD_Y}" -lt "${KMOD_M}" ]; then
+              echo "::error::部分 kmod 未能切换为 =y（${KMOD_Y}/${KMOD_M}），请检查依赖冲突"
+              exit 1
+            fi
+            if [ "${KMOD_LEFT}" -gt 0 ]; then
+              echo "::warning::仍有 ${KMOD_LEFT} 个 kmod 保持 =m（依赖或冲突未满足），未编入固件"
+            fi
           fi
 
           # 校验关键配置生效，避免编译出全套机型或缺失驱动的镜像
@@ -198,12 +217,16 @@ jobs:
                -o -name 'sha256sums' -o -name '*.manifest' \) \
             -exec cp -v {} release/ \;
           if [ "${ALL_KMODS}" = "true" ]; then
-            test -d "$OUT/packages" \
-              || { echo "::error::未生成 $OUT/packages，kmod 打包失败"; exit 1; }
-            tar -C "$OUT" -cf - packages | zstd -T0 -9 -o release/ponwrt-kmods-packages.tar.zst
-            test -s release/ponwrt-kmods-packages.tar.zst \
-              || { echo "::error::kmod 包归档为空"; exit 1; }
-            echo "kmod packages: $(find "$OUT/packages" -type f | wc -l) files"
+            MANIFEST=$(find release -maxdepth 1 -name '*.manifest' -print -quit)
+            test -n "${MANIFEST}" \
+              || { echo "::error::未找到固件 manifest，无法校验 kmod 是否编入固件"; exit 1; }
+            KMODS_IN_IMG=$(grep -c '^kmod-' "${MANIFEST}" || true)
+            EXPECTED=$(cat "$GITHUB_WORKSPACE/.kmod_expected" 2>/dev/null || echo 0)
+            echo "kmods in firmware manifest: ${KMODS_IN_IMG}（预期 >= ${EXPECTED}）"
+            if [ "${KMODS_IN_IMG}" -lt "${EXPECTED}" ]; then
+              echo "::error::固件中仅 ${KMODS_IN_IMG} 个 kmod，少于预期 ${EXPECTED}，嵌入不完整"
+              exit 1
+            fi
           fi
           test -n "$(find release -name '*-sysupgrade.itb' -print -quit)" \
             || { echo "::error::未找到 sysupgrade.itb 固件镜像"; exit 1; }
@@ -220,7 +243,7 @@ jobs:
             - Target: `airoha/an7581` (Airoha AN7581)
             - Profile: `fiberhome_hg5585f-cu` (FiberHome HG5585F CU · 4×GE)
             - Config: `${{ inputs.config_file || 'configs/7581/fiberhome-hg5585f-cu.config' }}`
-            - All kmods: ${{ inputs.all_kmods == true && 'enabled (`ponwrt-kmods-packages.tar.zst`)' || 'disabled' }}
+            - All kmods: ${{ inputs.all_kmods == true && 'enabled (all kmods embedded into firmware)' || 'disabled' }}
           files: release/*
 
       # 即使编译失败也保存已产出的 ccache / dl，避免排错时每次全量重编
