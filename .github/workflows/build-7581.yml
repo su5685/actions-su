@@ -11,6 +11,10 @@ on:
         description: "启用 ccache + dl 缓存加速（首次建缓存，后续编译大幅提速）"
         type: boolean
         default: true
+      all_kmods:
+        description: "同时编译全部 kmod 模块并打包（适合自建 kmod 源）"
+        type: boolean
+        default: false
       upload_release:
         description: "发布固件到 GitHub Releases"
         type: boolean
@@ -108,6 +112,7 @@ jobs:
         env:
           CONFIG_FILE: ${{ inputs.config_file || 'configs/7581/fiberhome-hg5585f-cu.config' }}
           ENABLE_CCACHE: ${{ github.event_name != 'workflow_dispatch' || inputs.enable_ccache }}
+          ALL_KMODS: ${{ inputs.all_kmods || false }}
         run: |
           # 基线：上游完整配置（含 PON / Wi-Fi / LuCI 等全部软件包选择），
           # 仓库中的 configs/*.config 只需写精简覆盖项即可。
@@ -130,8 +135,17 @@ jobs:
           if [ "${ENABLE_CCACHE}" != "true" ]; then
             sed -i -E "/^CONFIG_(DEVEL|CCACHE|CCACHE_DIR)[= ]/d" .config
           fi
+          if [ "${ALL_KMODS}" = "true" ]; then
+            sed -i -E '/^#? ?CONFIG_ALL_KMODS[= ]/d' .config
+            echo "CONFIG_ALL_KMODS=y" >> .config
+          fi
 
           make defconfig
+
+          if [ "${ALL_KMODS}" = "true" ]; then
+            grep -q '^CONFIG_ALL_KMODS=y$' .config \
+              || { echo "::error::CONFIG_ALL_KMODS 未生效，全部 kmod 将不会被编译"; exit 1; }
+          fi
 
           # 校验关键配置生效，避免编译出全套机型或缺失驱动的镜像
           grep -q "^CONFIG_TARGET_DEVICE_airoha_an7581_DEVICE_${PROFILE}=y$" .config \
@@ -173,6 +187,8 @@ jobs:
           fi
 
       - name: Collect artifacts
+        env:
+          ALL_KMODS: ${{ inputs.all_kmods || false }}
         run: |
           mkdir -p release
           OUT="ponwrt/bin/targets/airoha/an7581"
@@ -181,6 +197,14 @@ jobs:
             \( -name '*-sysupgrade.itb' -o -name '*-recovery.itb' \
                -o -name 'sha256sums' -o -name '*.manifest' \) \
             -exec cp -v {} release/ \;
+          if [ "${ALL_KMODS}" = "true" ]; then
+            test -d "$OUT/packages" \
+              || { echo "::error::未生成 $OUT/packages，kmod 打包失败"; exit 1; }
+            tar -C "$OUT" -cf - packages | zstd -T0 -9 -o release/ponwrt-kmods-packages.tar.zst
+            test -s release/ponwrt-kmods-packages.tar.zst \
+              || { echo "::error::kmod 包归档为空"; exit 1; }
+            echo "kmod packages: $(find "$OUT/packages" -type f | wc -l) files"
+          fi
           test -n "$(find release -name '*-sysupgrade.itb' -print -quit)" \
             || { echo "::error::未找到 sysupgrade.itb 固件镜像"; exit 1; }
           ls -lh release/
@@ -196,6 +220,7 @@ jobs:
             - Target: `airoha/an7581` (Airoha AN7581)
             - Profile: `fiberhome_hg5585f-cu` (FiberHome HG5585F CU · 4×GE)
             - Config: `${{ inputs.config_file || 'configs/7581/fiberhome-hg5585f-cu.config' }}`
+            - All kmods: ${{ inputs.all_kmods == true && 'enabled (`ponwrt-kmods-packages.tar.zst`)' || 'disabled' }}
           files: release/*
 
       # 即使编译失败也保存已产出的 ccache / dl，避免排错时每次全量重编

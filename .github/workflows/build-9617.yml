@@ -15,6 +15,10 @@ on:
         description: "使用 ImmortalWrt 预编译 Rust 工具链（避免从源码编译 LLVM）"
         type: boolean
         default: true
+      all_kmods:
+        description: "同时编译全部 kmod 模块并打包（适合自建 kmod 源）"
+        type: boolean
+        default: false
       upload_release:
         description: "发布固件到 GitHub Releases"
         type: boolean
@@ -111,6 +115,7 @@ jobs:
           CONFIG_FILE: ${{ inputs.config_file || 'configs/9617/youhua-pt1570-r10-4ge.config' }}
           ENABLE_CCACHE: ${{ github.event_name != 'workflow_dispatch' || inputs.enable_ccache }}
           USE_RUST_PREBUILT: ${{ github.event_name != 'workflow_dispatch' || inputs.use_rust_prebuilt }}
+          ALL_KMODS: ${{ inputs.all_kmods || false }}
         run: |
           # 基线：上游精简基准配置（公共 RTL9617C 套件 + LuCI 中文 + 网络/常用插件），
           # 仓库中的 configs/*.config 只需写机型锁定与插件覆盖项。
@@ -157,7 +162,17 @@ jobs:
             } >> .config
           fi
 
+          if [ "${ALL_KMODS}" = "true" ]; then
+            sed -i -E '/^#? ?CONFIG_ALL_KMODS[= ]/d' .config
+            echo "CONFIG_ALL_KMODS=y" >> .config
+          fi
+
           make defconfig
+
+          if [ "${ALL_KMODS}" = "true" ]; then
+            grep -q '^CONFIG_ALL_KMODS=y$' .config \
+              || { echo "::error::CONFIG_ALL_KMODS 未生效，全部 kmod 将不会被编译"; exit 1; }
+          fi
 
           # 校验关键机型符号确实生效，避免编译出无目标设备的空镜像
           grep -q "^CONFIG_TARGET_DEVICE_taurus_generic_DEVICE_${PROFILE}=y$" .config \
@@ -199,6 +214,8 @@ jobs:
           fi
 
       - name: Collect artifacts
+        env:
+          ALL_KMODS: ${{ inputs.all_kmods || false }}
         run: |
           mkdir -p release
           OUT="openwrt/bin/targets/taurus/generic"
@@ -207,6 +224,14 @@ jobs:
             \( -name '*-squashfs-sysupgrade.itb' -o -name '*-initramfs-recovery.itb' \
                -o -name 'sha256sums' -o -name '*.manifest' \) \
             -exec cp -v {} release/ \;
+          if [ "${ALL_KMODS}" = "true" ]; then
+            test -d "$OUT/packages" \
+              || { echo "::error::未生成 $OUT/packages，kmod 打包失败"; exit 1; }
+            tar -C "$OUT" -cf - packages | zstd -T0 -9 -o release/rtl9617c-kmods-packages.tar.zst
+            test -s release/rtl9617c-kmods-packages.tar.zst \
+              || { echo "::error::kmod 包归档为空"; exit 1; }
+            echo "kmod packages: $(find "$OUT/packages" -type f | wc -l) files"
+          fi
           test -n "$(find release -name '*-squashfs-sysupgrade.itb' -print -quit)" \
             || { echo "::error::未找到 sysupgrade.itb 固件镜像"; exit 1; }
           ls -lh release/
@@ -222,4 +247,5 @@ jobs:
             - Target: `taurus/generic`
             - Profile: `youhua_pt1570_r10_4ge` (SUPPORTED_DEVICES: `youhua,pt1570-r10-4ge`)
             - Config: `${{ inputs.config_file || 'configs/9617/youhua-pt1570-r10-4ge.config' }}`
+            - All kmods: ${{ inputs.all_kmods == true && 'enabled (`rtl9617c-kmods-packages.tar.zst`)' || 'disabled' }}
           files: release/*
