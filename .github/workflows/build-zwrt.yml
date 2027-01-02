@@ -166,10 +166,13 @@ jobs:
             # package/kernel 维护的 kmod，把 feeds 来源且默认 =m 的 kmod 显式关闭。
             test -f tmp/.packageinfo \
               || { echo "::error::未生成 tmp/.packageinfo，无法区分树内/第三方 kmod"; exit 1; }
-            awk '/^Source-Makefile: /{src=$2; next} /^Package: /{if (src ~ /^feeds\// && $2 ~ /^kmod-/) print $2}' tmp/.packageinfo \
+            # 注意：feeds 安装后以符号链接出现在 package/feeds/<feed>/...，
+            # 因此 Source-Makefile 可能写作 package/feeds/... 或 feeds/...，两种都要匹配
+            awk '/^Source-Makefile: /{src=$2; next} /^Package: /{if (src ~ /(^|\/)feeds\// && $2 ~ /^kmod-/) print $2}' tmp/.packageinfo \
               | sort -u > /tmp/zwrt_feed_kmods.txt
             FEED_KMODS=$(wc -l < /tmp/zwrt_feed_kmods.txt | tr -d ' ')
-            echo "embed: feeds 第三方 kmod 共 ${FEED_KMODS} 个，本次不编入（仅树内 kmod）"
+            echo "embed: tmp/.packageinfo 共 $(grep -c '^Source-Makefile:' tmp/.packageinfo || true) 个来源，feeds 第三方 kmod ${FEED_KMODS} 个，本次不编入（仅树内 kmod）"
+            echo "embed: feeds kmod 示例: $(head -8 /tmp/zwrt_feed_kmods.txt | tr '\n' ' ')"
             if [ "${FEED_KMODS}" -gt 0 ]; then
               while read -r p; do
                 [ -n "${p}" ] || continue
