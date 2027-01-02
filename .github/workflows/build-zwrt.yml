@@ -15,14 +15,10 @@ on:
         description: "启用 ccache + dl 缓存加速（首次建缓存，后续编译大幅提速）"
         type: boolean
         default: true
-      kmods_mode:
-        description: "kmod 处理方式：none=不额外编译；archive=全部编译并单独打包 tar.zst；embed=树内 kmod 全部编入固件（体积显著增大，不含 feeds 第三方 kmod）"
-        type: choice
-        options:
-          - none
-          - archive
-          - embed
-        default: none
+      all_kmods:
+        description: "同时编译全部 kmod 模块并打包（适合自建 kmod 源）"
+        type: boolean
+        default: false
   # 如需每周自动同步 fxfall/ZWRT 最新代码并发布，取消下面两行注释：
   # schedule:
   #   - cron: "0 20 * * 0"
@@ -136,84 +132,17 @@ jobs:
         env:
           CONFIG_FILE: ${{ inputs.config_file || 'configs/zwrt/sk740n.config' }}
           ENABLE_CCACHE: ${{ github.event_name != 'workflow_dispatch' || inputs.enable_ccache }}
-          KMODS_MODE: ${{ inputs.kmods_mode || 'none' }}
+          ALL_KMODS: ${{ inputs.all_kmods || false }}
         run: |
           cp "${CONFIG_FILE}" zwrt/.config
           if [ "${ENABLE_CCACHE}" = "true" ]; then
             printf '\nCONFIG_DEVEL=y\nCONFIG_CCACHE=y\n' >> zwrt/.config
           fi
-          if [ "${KMODS_MODE}" != "none" ]; then
-            sed -i -E '/^#? ?CONFIG_ALL_KMODS[= ]/d' zwrt/.config
+          if [ "${ALL_KMODS}" = "true" ]; then
             echo "CONFIG_ALL_KMODS=y" >> zwrt/.config
           fi
           cd zwrt
           make defconfig
-
-          if [ "${KMODS_MODE}" != "none" ]; then
-            grep -q '^CONFIG_ALL_KMODS=y$' .config \
-              || { echo "::error::CONFIG_ALL_KMODS 未生效，全部 kmod 将不会被编译"; exit 1; }
-          fi
-
-          if [ "${KMODS_MODE}" = "embed" ]; then
-            # CONFIG_ALL_KMODS 只让 kmod 默认 =m（编译但不装进固件）。
-            # 直接编入固件需把 kmod 逐个由 =m 改为 =y；一并处理上游若引入的
-            # hardware-support 特性门控包（audio/video/input/...-support），
-            # 否则依赖它们的 kmod（sound/drm/hid 等）会被 kconfig 压回 =m。
-            # defconfig 展开依赖后可能又出现新的 =m，因此循环翻转直至全部 =y 或达到上限。
-            # ZWRT 内核为 7.3，而 feeds 里的第三方 kmod（immortalwrt/packages 锁定在较旧
-            # 内核版本）属于 out-of-tree 驱动，未必兼容 7.3（例如 fibocom-qmi-wwan 使用
-            # 已被内核移除的 hrtimer_init 导致编译失败）。因此 embed 只编入 ZWRT 树内
-            # package/kernel 维护的 kmod，把 feeds 来源且默认 =m 的 kmod 显式关闭。
-            test -f tmp/.packageinfo \
-              || { echo "::error::未生成 tmp/.packageinfo，无法区分树内/第三方 kmod"; exit 1; }
-            # 注意：feeds 安装后以符号链接出现在 package/feeds/<feed>/...，
-            # 因此 Source-Makefile 可能写作 package/feeds/... 或 feeds/...，两种都要匹配
-            awk '/^Source-Makefile: /{src=$2; next} /^Package: /{if (src ~ /(^|\/)feeds\// && $2 ~ /^kmod-/) print $2}' tmp/.packageinfo \
-              | sort -u > /tmp/zwrt_feed_kmods.txt
-            FEED_KMODS=$(wc -l < /tmp/zwrt_feed_kmods.txt | tr -d ' ')
-            echo "embed: tmp/.packageinfo 共 $(grep -c '^Source-Makefile:' tmp/.packageinfo || true) 个来源，feeds 第三方 kmod ${FEED_KMODS} 个，本次不编入（仅树内 kmod）"
-            echo "embed: feeds kmod 示例: $(head -8 /tmp/zwrt_feed_kmods.txt | tr '\n' ' ')"
-            if [ "${FEED_KMODS}" -gt 0 ]; then
-              while read -r p; do
-                [ -n "${p}" ] || continue
-                sed -i -E "s/^CONFIG_PACKAGE_${p}=m$/# CONFIG_PACKAGE_${p} is not set/" .config
-              done < /tmp/zwrt_feed_kmods.txt
-              make defconfig
-            fi
-            SUPPORT_PKGS="audio-support video-support accel-support input-support dvb-support kvm-support printer-support scanner-support hidraw-support"
-            SUPPORT_RE=$(printf '%s\n' ${SUPPORT_PKGS} | paste -sd'|' -)
-            FLIP_SYM_RE="CONFIG_PACKAGE_(kmod-[^=]+|${SUPPORT_RE})"
-            sed -i -E "s/^# (CONFIG_PACKAGE_(${SUPPORT_RE})) is not set$/\1=y/" .config
-            for round in 1 2 3 4 5 6 7 8 9 10 11 12; do
-              PENDING=$(grep -cE "^${FLIP_SYM_RE}=m$" .config || true)
-              [ "${PENDING}" -eq 0 ] && break
-              echo "embed round ${round}: 将 ${PENDING} 个 kmod/依赖门控包由 =m 改为 =y"
-              sed -i -E "s/^(${FLIP_SYM_RE})=m$/\1=y/" .config
-              make defconfig
-            done
-            # 处理与已选 kmod 冲突的变体包：同名的内核自带驱动与厂商驱动互斥，
-            # 两者同时 =y 时 kconfig 会永久把变体压回 =m。这里保留内核自带的
-            # kmod-usb-net-rtl8152，把 kmod-usb-net-rtl8152-vendor 显式关闭。
-            if grep -q '^CONFIG_PACKAGE_kmod-usb-net-rtl8152=y$' .config \
-               && grep -q '^CONFIG_PACKAGE_kmod-usb-net-rtl8152-vendor=m$' .config; then
-              sed -i -E 's/^CONFIG_PACKAGE_kmod-usb-net-rtl8152-vendor=m$/# CONFIG_PACKAGE_kmod-usb-net-rtl8152-vendor is not set/' .config
-              make defconfig
-              echo "已关闭与 kmod-usb-net-rtl8152 冲突的变体包 kmod-usb-net-rtl8152-vendor"
-            fi
-            KMOD_Y=$(grep -cE '^CONFIG_PACKAGE_kmod-[^=]+=y$' .config || true)
-            KMOD_LEFT=$(grep -cE '^CONFIG_PACKAGE_kmod-[^=]+=m$' .config || true)
-            echo "All kmods embedded: =y ${KMOD_Y}，仍为 =m 的 ${KMOD_LEFT} 个"
-            if [ "${KMOD_LEFT}" -gt 0 ]; then
-              echo "::warning::仍为 =m 的 kmod（未编入固件）:"
-              grep -E '^CONFIG_PACKAGE_kmod-[^=]+=m$' .config | sed -E 's/^CONFIG_PACKAGE_(kmod-[^=]+)=m$/\1/' | tr '\n' ' '
-              echo
-              echo "::error::仍有 ${KMOD_LEFT} 个 kmod 无法切换为 =y（依赖未满足或目标平台不支持），嵌入不完整"
-              exit 1
-            fi
-            test "${KMOD_Y}" -gt 0 \
-              || { echo "::error::没有 kmod 被切换为 =y，嵌入失败"; exit 1; }
-            echo "${KMOD_Y}" > "$GITHUB_WORKSPACE/.kmod_expected"
-          fi
 
       - name: Download sources
         working-directory: zwrt
@@ -237,29 +166,12 @@ jobs:
 
       - name: Collect artifacts
         env:
-          KMODS_MODE: ${{ inputs.kmods_mode || 'none' }}
+          ALL_KMODS: ${{ inputs.all_kmods || false }}
         run: |
           mkdir -p release
-          OUT="zwrt/bin/targets/zte/zx279133"
-          find "$OUT" -maxdepth 1 -type f -exec cp -v {} release/ \;
-          if [ "${KMODS_MODE}" = "archive" ]; then
-            test -d "$OUT/packages" \
-              || { echo "::error::未生成 $OUT/packages，kmod 打包失败"; exit 1; }
-            tar -C "$OUT" -cf - packages | zstd -T0 -9 -o release/zwrt-kmods-packages.tar.zst
-            test -s release/zwrt-kmods-packages.tar.zst \
-              || { echo "::error::kmod 包归档为空"; exit 1; }
-            echo "kmod packages: $(find "$OUT/packages" -type f | wc -l) files"
-          elif [ "${KMODS_MODE}" = "embed" ]; then
-            MANIFEST=$(find release -maxdepth 1 -name '*.manifest' -print -quit)
-            test -n "${MANIFEST}" \
-              || { echo "::error::未找到固件 manifest，无法校验 kmod 是否编入固件"; exit 1; }
-            KMODS_IN_IMG=$(grep -c '^kmod-' "${MANIFEST}" || true)
-            EXPECTED=$(cat "$GITHUB_WORKSPACE/.kmod_expected" 2>/dev/null || echo 0)
-            echo "kmods in firmware manifest: ${KMODS_IN_IMG}（预期 >= ${EXPECTED}）"
-            if [ "${KMODS_IN_IMG}" -lt "${EXPECTED}" ]; then
-              echo "::error::固件中仅 ${KMODS_IN_IMG} 个 kmod，少于预期 ${EXPECTED}，嵌入不完整"
-              exit 1
-            fi
+          find zwrt/bin/targets/zte/zx279133 -maxdepth 1 -type f -exec cp -v {} release/ \;
+          if [ "${ALL_KMODS}" = "true" ] && [ -d zwrt/bin/targets/zte/zx279133/packages ]; then
+            tar -C zwrt/bin/targets/zte/zx279133 -cf - packages | zstd -T0 -9 -o release/zwrt-kmods-packages.tar.zst
           fi
           # 固件文件名加入构建日期（YYYYMMDD，北京时间），便于区分同源码的多次构建
           DATE=$(TZ='Asia/Shanghai' date +'%Y%m%d')
@@ -288,5 +200,4 @@ jobs:
             - Source: `fxfall/ZWRT@master` (`${{ steps.zwrt.outputs.sha }}`)
             - Device: `${{ steps.zwrt.outputs.device }}`
             - Config: `${{ inputs.config_file || 'configs/zwrt/sk740n.config' }}`
-            - kmods: ${{ inputs.kmods_mode || 'none' }}${{ inputs.kmods_mode == 'archive' && ' (`zwrt-kmods-packages.tar.zst`)' || '' }}
           files: release/*
