@@ -16,7 +16,7 @@ on:
         type: boolean
         default: true
       kmods_mode:
-        description: "kmod 处理方式：none=不额外编译；archive=全部编译并单独打包 tar.zst；embed=全部编译并直接编入固件（体积显著增大）"
+        description: "kmod 处理方式：none=不额外编译；archive=全部编译并单独打包 tar.zst；embed=树内 kmod 全部编入固件（体积显著增大，不含 feeds 第三方 kmod）"
         type: choice
         options:
           - none
@@ -160,6 +160,23 @@ jobs:
             # hardware-support 特性门控包（audio/video/input/...-support），
             # 否则依赖它们的 kmod（sound/drm/hid 等）会被 kconfig 压回 =m。
             # defconfig 展开依赖后可能又出现新的 =m，因此循环翻转直至全部 =y 或达到上限。
+            # ZWRT 内核为 7.3，而 feeds 里的第三方 kmod（immortalwrt/packages 锁定在较旧
+            # 内核版本）属于 out-of-tree 驱动，未必兼容 7.3（例如 fibocom-qmi-wwan 使用
+            # 已被内核移除的 hrtimer_init 导致编译失败）。因此 embed 只编入 ZWRT 树内
+            # package/kernel 维护的 kmod，把 feeds 来源且默认 =m 的 kmod 显式关闭。
+            test -f tmp/.packageinfo \
+              || { echo "::error::未生成 tmp/.packageinfo，无法区分树内/第三方 kmod"; exit 1; }
+            awk '/^Source-Makefile: /{src=$2; next} /^Package: /{if (src ~ /^feeds\// && $2 ~ /^kmod-/) print $2}' tmp/.packageinfo \
+              | sort -u > /tmp/zwrt_feed_kmods.txt
+            FEED_KMODS=$(wc -l < /tmp/zwrt_feed_kmods.txt | tr -d ' ')
+            echo "embed: feeds 第三方 kmod 共 ${FEED_KMODS} 个，本次不编入（仅树内 kmod）"
+            if [ "${FEED_KMODS}" -gt 0 ]; then
+              while read -r p; do
+                [ -n "${p}" ] || continue
+                sed -i -E "s/^CONFIG_PACKAGE_${p}=m$/# CONFIG_PACKAGE_${p} is not set/" .config
+              done < /tmp/zwrt_feed_kmods.txt
+              make defconfig
+            fi
             SUPPORT_PKGS="audio-support video-support accel-support input-support dvb-support kvm-support printer-support scanner-support hidraw-support"
             SUPPORT_RE=$(printf '%s\n' ${SUPPORT_PKGS} | paste -sd'|' -)
             FLIP_SYM_RE="CONFIG_PACKAGE_(kmod-[^=]+|${SUPPORT_RE})"
