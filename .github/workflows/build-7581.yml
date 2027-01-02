@@ -170,6 +170,15 @@ jobs:
               sed -i -E "s/^(${FLIP_SYM_RE})=m$/\1=y/" .config
               make defconfig
             done
+            # 处理与已选 kmod 冲突的变体包：同名的内核自带驱动与厂商驱动互斥，
+            # 两者同时 =y 时 kconfig 会永久把变体压回 =m。这里保留内核自带的
+            # kmod-usb-net-rtl8152，把 kmod-usb-net-rtl8152-vendor 显式关闭。
+            if grep -q '^CONFIG_PACKAGE_kmod-usb-net-rtl8152=y$' .config \
+               && grep -q '^CONFIG_PACKAGE_kmod-usb-net-rtl8152-vendor=m$' .config; then
+              sed -i -E 's/^CONFIG_PACKAGE_kmod-usb-net-rtl8152-vendor=m$/# CONFIG_PACKAGE_kmod-usb-net-rtl8152-vendor is not set/' .config
+              make defconfig
+              echo "已关闭与 kmod-usb-net-rtl8152 冲突的变体包 kmod-usb-net-rtl8152-vendor"
+            fi
             KMOD_Y=$(grep -cE '^CONFIG_PACKAGE_kmod-[^=]+=y$' .config || true)
             KMOD_LEFT=$(grep -cE '^CONFIG_PACKAGE_kmod-[^=]+=m$' .config || true)
             echo "All kmods embedded: =y ${KMOD_Y}，仍为 =m 的 ${KMOD_LEFT} 个"
