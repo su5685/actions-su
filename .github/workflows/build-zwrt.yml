@@ -4,9 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       config_file:
-        description: "配置文件路径"
+        description: "机型配置：SK-D840N 选 configs/zwrt/sk740n.config，SK-D847N 选 configs/zwrt/sk-d847n.config"
+        type: choice
         required: true
         default: "configs/zwrt/sk740n.config"
+        options:
+          - "configs/zwrt/sk740n.config"
+          - "configs/zwrt/sk-d847n.config"
       enable_ccache:
         description: "启用 ccache + dl 缓存加速（首次建缓存，后续编译大幅提速）"
         type: boolean
@@ -56,14 +60,24 @@ jobs:
             qemu-utils re2c rsync scons squashfs-tools subversion swig texinfo time \
             uglifyjs upx-ucl unzip wget xmlto xsltproc xxd zlib1g-dev zstd
 
-      - name: Clone fxfall/ZWRT (next)
+      - name: Clone fxfall/ZWRT (master)
         id: zwrt
+        env:
+          CONFIG_FILE: ${{ inputs.config_file || 'configs/zwrt/sk740n.config' }}
         run: |
-          git clone --depth=1 -b next https://github.com/fxfall/ZWRT.git zwrt
+          # 从所选配置文件解析机型 ID（skyworth_sk-d840n / skyworth_sk-d847n ...），
+          # 用于 Release tag/说明，避免同一天编译不同机型时产物混在同一个 Release 里
+          DEVICE=$(grep -E '^CONFIG_TARGET_zte_zx279133_DEVICE_[^=]+=y$' "$GITHUB_WORKSPACE/${CONFIG_FILE}" \
+            | sed -E 's/^CONFIG_TARGET_zte_zx279133_DEVICE_(.+)=y$/\1/' | head -1)
+          test -n "${DEVICE}" \
+            || { echo "::error::无法从 ${CONFIG_FILE} 解析机型（CONFIG_TARGET_zte_zx279133_DEVICE_*=y）"; exit 1; }
+          git clone --depth=1 -b master https://github.com/fxfall/ZWRT.git zwrt
           SHA=$(git -C zwrt rev-parse --short HEAD)
           DATE=$(TZ='Asia/Shanghai' date +'%Y%m%d')
           echo "sha=${SHA}" >> "$GITHUB_OUTPUT"
-          echo "tag=zwrt-${DATE}-${SHA}" >> "$GITHUB_OUTPUT"
+          echo "device=${DEVICE}" >> "$GITHUB_OUTPUT"
+          echo "tag=zwrt-${DEVICE}-${DATE}-${SHA}" >> "$GITHUB_OUTPUT"
+          echo "Source: fxfall/ZWRT@master (${SHA}), device: ${DEVICE}"
 
       # 必须在 git clone 之后恢复缓存，否则非空 zwrt/ 目录会导致 git clone 失败
       - name: Restore ccache & dl cache
@@ -181,8 +195,9 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.zwrt.outputs.tag }}
-          name: "ZWRT ${{ steps.zwrt.outputs.tag }}"
+          name: "ZWRT ${{ steps.zwrt.outputs.device }} ${{ steps.zwrt.outputs.tag }}"
           body: |
-            - Source: `fxfall/ZWRT@next` (`${{ steps.zwrt.outputs.sha }}`)
+            - Source: `fxfall/ZWRT@master` (`${{ steps.zwrt.outputs.sha }}`)
+            - Device: `${{ steps.zwrt.outputs.device }}`
             - Config: `${{ inputs.config_file || 'configs/zwrt/sk740n.config' }}`
           files: release/*

@@ -8,11 +8,12 @@
 ├── .github/workflows/
 │   ├── build-7581.yml   # PonWrt · FiberHome HG5585F CU
 │   ├── build-9617.yml   # RTL9617C · Youhua PT1570-R10 4GE
-│   └── build-zwrt.yml   # ZWRT · Skyworth SK-D840N
+│   └── build-zwrt.yml   # ZWRT · Skyworth SK-D840N / SK-D847N
 ├── configs/
 │   ├── 7581/fiberhome-hg5585f-cu.config
 │   ├── 9617/youhua-pt1570-r10-4ge.config
-│   └── zwrt/sk740n.config
+│   ├── zwrt/sk740n.config      # Skyworth SK-D840N
+│   └── zwrt/sk-d847n.config    # Skyworth SK-D847N
 ├── plugins.json         # 第三方插件 / feed 统一清单（改动只在此处）
 ├── scripts/apply_plugins.py
 └── .gitattributes       # 强制 LF
@@ -26,7 +27,7 @@
 | --- | --- | --- | --- |
 | `Build PonWrt (FiberHome HG5585F CU)` | `pbs05/ponwrt@master` | `airoha/an7581` · `fiberhome_hg5585f-cu` | `configs/7581/fiberhome-hg5585f-cu.config` |
 | `Build RTL9617C Firmware (Youhua PT1570-R10)` | `crysister/rtl9617c-immortalwrt@master` | `taurus/generic` · `youhua_pt1570_r10_4ge` | `configs/9617/youhua-pt1570-r10-4ge.config` |
-| `Build ZWRT Firmware` | `fxfall/ZWRT@next` | `zte/zx279133` · `skyworth_sk-d840n` | `configs/zwrt/sk740n.config` |
+| `Build ZWRT Firmware` | `fxfall/ZWRT@master` | `zte/zx279133` · `skyworth_sk-d840n` / `skyworth_sk-d847n` | `configs/zwrt/sk740n.config`（SK-D840N）/ `configs/zwrt/sk-d847n.config`（SK-D847N），通过 `config_file` 下拉选择 |
 
 通用参数：`config_file`（配置文件路径）、`enable_ccache`（ccache + dl 缓存加速）、`upload_release`（7581 / 9617）；9617 另有 `use_rust_prebuilt`。kmod 相关选项分两种：ZWRT 为布尔 `all_kmods`（勾选后追加 `CONFIG_ALL_KMODS=y`，额外编译全部 kmod 并把 `bin/targets/zte/zx279133/packages` 打包为 `zwrt-kmods-packages.tar.zst`）；7581 / 9617 为下拉选项 `kmods_mode`：`none` 不额外编译，`archive` 全部编译并打包为 `[ponwrt|rtl9617c]-kmods-packages.tar.zst`，`embed` 全部编译并能编入固件的 kmod 由 `=m` 循环切换为 `=y` 直接装进固件 rootfs（镜像体积显著增大，模块会出现在 `/etc/modules.d` 开机尝试加载；若仍有 kmod 因依赖/冲突无法切为 `=y`，构建会在 Apply .config 阶段列出名单并报错终止）。
 
@@ -35,7 +36,7 @@
 ## 配置方式
 
 - **7581 / 9617**：`configs/<平台>/*.config` 为精简覆盖项，workflow 先复制上游基线（`configs/an7581.config` / `configs/taurus.config`），再叠加覆盖项，最后 `make defconfig`
-- **ZWRT**：`configs/zwrt/sk740n.config` 为完整 `.config`；workflow 会就地从设备 `.mk` 与 `Config.in` 中移除强制带入的 `luci-app-zte-sqm` / `luci-theme-design`
+- **ZWRT**：`configs/zwrt/sk740n.config`（SK-D840N）与 `configs/zwrt/sk-d847n.config`（SK-D847N）为完整 `.config`，仅机型行不同，通过 workflow 的 `config_file` 下拉选择；workflow 会就地从设备 `.mk` 与 `Config.in` 中移除强制带入的 `luci-app-zte-sqm` / `luci-theme-design`
 
 缓存按平台目录做 `hashFiles` 隔离（改一个机型的配置不会使另外两个平台缓存失效）。**注意：GitHub Actions 缓存以仓库为单位，本仓库首次编译需重新建立 ccache / dl 缓存，因此首次耗时会比旧仓库长。**
 
